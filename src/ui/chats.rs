@@ -52,8 +52,15 @@ pub fn show_transition(app: &mut App, ui: &mut egui::Ui, width: f32) {
         );
 
     let response = panel.show(ui, |ui| {
-        header(app, ui);
-        body(app, ui);
+        let visible_rect = ui.available_rect_before_wrap();
+        let content_rect = Rect::from_min_size(
+            visible_rect.min,
+            vec2(app.settings.sidebar_width.max(260.0), visible_rect.height()),
+        );
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
+        content.set_clip_rect(content.clip_rect().intersect(visible_rect));
+        header(app, &mut content);
+        body(app, &mut content);
     });
 
     widgets::paint_edge_beside(ui, &palette, response.response.rect);
@@ -605,6 +612,10 @@ pub fn chat_row_id(chat: &str) -> egui::Id {
     egui::Id::new(("chat-row", chat))
 }
 
+pub(super) fn full_list_viewport_id() -> egui::Id {
+    egui::Id::new("chat-list-flight-viewport")
+}
+
 /// Stable filter-chip id used by interaction tests.
 pub fn filter_chip_id(filter: ChatFilter) -> egui::Id {
     egui::Id::new(("chat-filter", filter as u8))
@@ -1056,6 +1067,9 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
                 app.actions.push(Action::KeepUnread(chat.id.clone()));
             }
         }
+    });
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(full_list_viewport_id(), output.inner_rect);
     });
     if !copy {
         ui.ctx()
@@ -1585,14 +1599,18 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         let avatar_rect =
             Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));
         let picture = app.avatar(&chat.id);
-        widgets::paint_avatar(
-            ui,
-            &palette,
-            avatar_rect,
-            &title,
-            &chat.id,
-            picture.as_deref(),
-        );
+        let flight_progress = super::compact_icon_flight_progress(ui.ctx());
+        let flying = flight_progress > 0.001 && compact_flight_pair_visible(ui.ctx(), &chat.id);
+        if !flying {
+            widgets::paint_avatar(
+                ui,
+                &palette,
+                avatar_rect,
+                &title,
+                &chat.id,
+                picture.as_deref(),
+            );
+        }
         if chat.disappearing_timer().is_some() {
             widgets::paint_disappearing_badge(ui, &palette, avatar_rect);
         }
@@ -1894,6 +1912,30 @@ pub fn compact_chat_id(chat: &str) -> egui::Id {
     egui::Id::new(("chat-rail", chat))
 }
 
+pub(super) fn compact_list_viewport_id() -> egui::Id {
+    egui::Id::new("chat-rail-flight-viewport")
+}
+
+/// Whether this chat has both source and destination cells in view for the
+/// full-list to rail animation.
+fn compact_flight_pair_visible(ctx: &egui::Context, chat: &str) -> bool {
+    ctx.data(|data| {
+        let Some(full) = data.get_temp::<Rect>(chat_row_id(chat)) else {
+            return false;
+        };
+        let Some(compact) = data.get_temp::<Rect>(compact_chat_id(chat)) else {
+            return false;
+        };
+        let Some(full_viewport) = data.get_temp::<Rect>(full_list_viewport_id()) else {
+            return false;
+        };
+        let Some(compact_viewport) = data.get_temp::<Rect>(compact_list_viewport_id()) else {
+            return false;
+        };
+        full.intersects(full_viewport) && compact.intersects(compact_viewport)
+    })
+}
+
 /// Width of the navigation rail, which the chats' avatars fill while the
 /// list is hidden. On macOS the traffic lights reach past it, over the
 /// header beside it.
@@ -1983,6 +2025,9 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         focused
+    });
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(compact_list_viewport_id(), output.inner_rect);
     });
     // The rail itself scrolls in a short window. The inner scroll area has
     // consumed the avatar's focus target; reveal its viewport in the outer
@@ -2075,7 +2120,9 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
             unread_announcement(&title, chat),
         )
     });
-    if ui.is_rect_visible(rect) {
+    let flight_progress = super::compact_icon_flight_progress(ui.ctx());
+    let flying = flight_progress < 0.999 && compact_flight_pair_visible(ui.ctx(), &chat.id);
+    if ui.is_rect_visible(rect) && !flying {
         if response.hovered() {
             ui.painter().rect_filled(
                 Rect::from_center_size(rect.center(), Vec2::splat(COMPACT_CELL - 4.0)),

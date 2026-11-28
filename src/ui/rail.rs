@@ -155,6 +155,19 @@ impl Destination {
 /// its two groups. `hidden` says the chat list is hidden: the rail then
 /// offers to show it again and stands beside the conversation.
 pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
+    show_with_compact_progress(app, ui, hidden, if hidden { 1.0 } else { 0.0 });
+}
+
+/// Shows the compact chat list while the expanded list moves away, fading it
+/// in with the same transition instead of mounting its icons at the end.
+pub fn show_with_compact_progress(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    hidden: bool,
+    compact_progress: f32,
+) {
+    let compact_progress = compact_progress.clamp(0.0, 1.0);
+    let show_compact = hidden || compact_progress > 0.001;
     let palette = app.palette;
     // Its own panel id: sharing the list's would hand that resizable panel
     // this narrow width, and it would save it as the list's width.
@@ -195,7 +208,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
         let minimum = 2.0 * CELL
             + foot
-            + if hidden {
+            + if show_compact {
                 CELL + GAP + MIN_AVATARS
             } else {
                 0.0
@@ -213,26 +226,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 for destination in [Destination::Chats, Destination::Calls] {
                     destination_button(app, ui, &palette, destination, CELL);
                 }
-                if hidden {
+                if show_compact {
                     // A cell of its own under Calls: nothing above it moves
-                    // when the list comes and goes.
-                    show_list_button(app, ui, &palette);
-                    ui.add_space(GAP / 2.0);
-                    let line = Rect::from_center_size(
-                        ui.cursor().min + vec2(width / 2.0, 0.0),
-                        vec2(DIVIDER, 1.0),
-                    );
-                    ui.painter().rect_filled(line, 0.0, palette.outline);
-                    ui.add_space(GAP / 2.0);
-                    let middle = (ui.available_height() - foot).max(MIN_AVATARS);
-                    ui.allocate_ui_with_layout(
-                        vec2(width, middle),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.y = row_gap;
-                            super::chats::compact_list(app, ui);
-                        },
-                    );
+                    // when the list comes and goes. The icons fade alongside
+                    // the list width transition.
+                    ui.scope(|ui| {
+                        ui.set_opacity(compact_progress);
+                        show_list_button(app, ui, &palette);
+                        ui.add_space(GAP / 2.0);
+                        let line = Rect::from_center_size(
+                            ui.cursor().min + vec2(width / 2.0, 0.0),
+                            vec2(DIVIDER, 1.0),
+                        );
+                        ui.painter().rect_filled(line, 0.0, palette.outline);
+                        ui.add_space(GAP / 2.0);
+                        let middle = (ui.available_height() - foot).max(MIN_AVATARS);
+                        ui.allocate_ui_with_layout(
+                            vec2(width, middle),
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.y = row_gap;
+                                super::chats::compact_list(app, ui);
+                            },
+                        );
+                    });
                 }
                 let rest = (ui.available_height() - foot).max(0.0);
                 ui.add_space(rest);

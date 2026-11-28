@@ -6662,6 +6662,7 @@ impl App {
     /// Dispatches composed text with its explicit quote target and restores it on refusal.
     fn send_text(
         &mut self,
+        ctx: &egui::Context,
         chat: ChatId,
         text: String,
         quoting: Option<crate::model::ReplyTarget>,
@@ -6670,7 +6671,7 @@ impl App {
         if text.is_empty() {
             return;
         }
-        if self.picker == Some(PickerTab::Emoji) {
+        if self.picker == Some(PickerTab::Emoji) && !crate::ui::docked_picker_active(ctx) {
             self.picker = None;
         }
         // Only a preview ready for this very text goes with it; one still
@@ -7687,7 +7688,7 @@ impl App {
                 text,
                 quoting,
             } => {
-                self.send_text(chat, text, quoting);
+                self.send_text(ctx, chat, text, quoting);
                 self.reply_to = None;
             }
             Action::SendLocation {
@@ -8972,7 +8973,9 @@ impl App {
                     self.toast("Sending GIF…");
                     let quoting = self.reply_to.take();
                     self.backend.send(Command::SendGif { chat, gif, quoting });
-                    self.picker = None;
+                    if !crate::ui::docked_picker_active(ctx) {
+                        self.picker = None;
+                    }
                     self.follow_outgoing();
                     self.refocus_composer(ctx);
                 }
@@ -9251,7 +9254,14 @@ impl App {
                     to_phone: to_phone.unwrap_or(self.account().settings.save_contacts_to_phone),
                 });
             }
-            Action::ToggleSidebar => self.sidebar_visible = !self.sidebar_visible,
+            Action::ToggleSidebar => {
+                if crate::ui::docked_picker_active(ctx) {
+                    let visible = crate::ui::docked_picker_list_visible(ctx);
+                    crate::ui::set_docked_picker_list_visible(ctx, !visible);
+                } else {
+                    self.sidebar_visible = !self.sidebar_visible;
+                }
+            }
             Action::SetChatFilter(filter) => {
                 if self.locked_folder {
                     self.close_locked_folder();

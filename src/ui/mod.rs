@@ -36,9 +36,9 @@ use egui::{Align2, CornerRadius, Frame, Margin, Stroke, vec2};
 
 use crate::app::App;
 use crate::backend::LinkStatus;
+use crate::model::PickerTab;
 use crate::model::{Action, Page, SidebarDisplayMode, ToastKind};
 use crate::theme::{self, Icon};
-use crate::model::PickerTab;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -148,6 +148,38 @@ fn announce(app: &mut App, ctx: &egui::Context) {
     app.announcer.show(ctx, !app.app_lock.is_locked());
 }
 
+const DOCKED_PICKER_ACTIVE_ID: &str = "docked-picker-active";
+const DOCKED_PICKER_LIST_VISIBLE_ID: &str = "docked-picker-list-visible";
+const DOCKED_PICKER_OPENING_ID: &str = "docked-picker-opening";
+const COMPACT_ICON_FLIGHT_PROGRESS_ID: &str = "compact-icon-flight-progress";
+
+pub(crate) fn compact_icon_flight_progress(ctx: &egui::Context) -> f32 {
+    ctx.data(|data| {
+        data.get_temp::<f32>(egui::Id::new(COMPACT_ICON_FLIGHT_PROGRESS_ID))
+            .unwrap_or(0.0)
+    })
+}
+
+pub(crate) fn docked_picker_active(ctx: &egui::Context) -> bool {
+    ctx.data(|data| {
+        data.get_temp::<bool>(egui::Id::new(DOCKED_PICKER_ACTIVE_ID))
+            .unwrap_or(false)
+    })
+}
+
+pub(crate) fn docked_picker_list_visible(ctx: &egui::Context) -> bool {
+    ctx.data(|data| {
+        data.get_temp::<bool>(egui::Id::new(DOCKED_PICKER_LIST_VISIBLE_ID))
+            .unwrap_or(false)
+    })
+}
+
+pub(crate) fn set_docked_picker_list_visible(ctx: &egui::Context, visible: bool) {
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new(DOCKED_PICKER_LIST_VISIBLE_ID), visible);
+    });
+}
+
 /// The chat list, or the open chat or page with the list beside it unless
 /// the window is narrow.
 
@@ -159,9 +191,18 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
 
     let is_narrow = narrow(ui.ctx());
 
-    let picker_docked = app.picker.is_some()
-        && app.reaction_target.is_none()
-        && !is_narrow;
+    let picker_docked = app.picker.is_some() && app.reaction_target.is_none() && !is_narrow;
+
+    let was_docked = docked_picker_active(ui.ctx());
+    if picker_docked && !was_docked {
+        set_docked_picker_list_visible(ui.ctx(), false);
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::new(DOCKED_PICKER_OPENING_ID), true);
+        });
+    }
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new(DOCKED_PICKER_ACTIVE_ID), picker_docked);
+    });
 
     // Animate the complete layout transition.
     let picker_progress = ui.ctx().animate_bool_with_time_and_easing(
@@ -170,34 +211,57 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         0.28,
         egui::emath::easing::quadratic_out,
     );
+    if !picker_docked || picker_progress >= 0.999 {
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::new(DOCKED_PICKER_OPENING_ID), false);
+        });
+    }
 
     // Narrow layouts continue using the original popup.
-    let layout_progress = if is_narrow {
-        0.0
-    } else {
-        picker_progress
-    };
+    let layout_progress = if is_narrow { 0.0 } else { picker_progress };
 
     // Remember the last tab so the panel survives its closing animation.
     let last_tab_id = egui::Id::new("docked-picker-last-tab");
 
     if picker_docked {
         if let Some(tab) = app.picker {
-            ui.ctx()
-            .   data_mut(|data| data.insert_temp(last_tab_id, tab));
+            ui.ctx().data_mut(|data| data.insert_temp(last_tab_id, tab));
         }
     }
 
-    let dock_tab = ui.ctx()
+    let dock_tab = ui
+        .ctx()
         .data(|data| data.get_temp::<PickerTab>(last_tab_id));
 
-    let full_list =
-        app.sidebar_mode() == SidebarDisplayMode::Expanded
-            || app.page == Page::Calls;
-
-    // Animate the chat list from its normal width down to zero.
-    let list_panel_width =
-        app.settings.sidebar_width * (1.0 - layout_progress);
+    let normally_show_full_list =
+        app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls;
+    let list_visible = if picker_docked {
+        docked_picker_list_visible(ui.ctx())
+    } else {
+        normally_show_full_list
+    };
+    let full_list = normally_show_full_list || (picker_docked && list_visible);
+    let animated_list_progress = ui.ctx().animate_bool_with_time_and_easing(
+        egui::Id::new("docked-picker-list-transition"),
+        full_list && list_visible,
+        0.2,
+        egui::emath::easing::quadratic_out,
+    );
+    let picker_opening = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(egui::Id::new(DOCKED_PICKER_OPENING_ID)))
+        .unwrap_or(false);
+    let picker_closing = !picker_docked && layout_progress > 0.001;
+    let list_progress = if picker_opening && !list_visible {
+        1.0 - picker_progress
+    } else if picker_closing && normally_show_full_list {
+        1.0 - picker_progress
+    } else if picker_closing {
+        0.0
+    } else {
+        animated_list_progress
+    };
+    let list_panel_width = app.settings.sidebar_width * list_progress;
 
     let show_full_list = full_list && list_panel_width > 1.0;
 
@@ -213,30 +277,41 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     let crowded = app.info_visible()
         && ui.available_width() - list_width - dock_width
             < pane::INFO_MIN + pane::INFO_CONVERSATION_MIN;
+    let compact_progress = if picker_docked || layout_progress > 0.001 {
+        1.0 - list_progress
+    } else if show_full_list {
+        0.0
+    } else {
+        1.0
+    };
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new(COMPACT_ICON_FLIGHT_PROGRESS_ID),
+            compact_progress,
+        );
+    });
     if macos_title_strip(app, ui.ctx()) {
         title_strip(app, ui);
     }
 
     if !is_narrow && !crowded {
-        rail::show(app, ui, !show_full_list);
+        rail::show_with_compact_progress(app, ui, !show_full_list, compact_progress);
 
         if show_full_list {
-            if layout_progress > 0.001 {
+            if list_progress < 0.999 {
                 chats::show_transition(app, ui, list_panel_width);
             } else {
                 chats::show(app, ui);
             }
         }
+        paint_chat_icon_flights(app, ui, compact_progress);
     }
 
     let search_overlay = pane::show(app, ui);
     let info_overlay = info::show(app, ui);
 
     // Draw the sticker panel before the central conversation panel.
-    if dock_width > 1.0
-        && !is_narrow
-        && app.reaction_target.is_none()
-    {
+    if dock_width > 1.0 && !is_narrow && app.reaction_target.is_none() {
         if let Some(tab) = dock_tab {
             picker::show_docked(app, ui, dock_width, tab);
         }
@@ -248,18 +323,13 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
             let top = ui.max_rect();
             caption_drag(
                 ui,
-                egui::Rect::from_min_size(
-                    top.min,
-                    vec2(top.width(), theme::TOP_BAR_HEIGHT),
-                ),
+                egui::Rect::from_min_size(top.min, vec2(top.width(), theme::TOP_BAR_HEIGHT)),
             );
 
             match app.page {
                 Page::Settings => settings::show(app, ui),
                 Page::Chats => conversation::show(app, ui),
-                Page::Calls if app.current_chat().is_some() => {
-                    conversation::show(app, ui)
-                }
+                Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),
                 Page::Calls => {
                     banner(app, ui);
                     calls::show(app, ui);
@@ -277,6 +347,59 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     }
 }
 
+/// Paints visible chat avatars on a short path from their full rows into the
+/// compact rail as the list closes, or back into place as it opens.
+fn paint_chat_icon_flights(app: &mut App, ui: &mut egui::Ui, progress: f32) {
+    if !(0.001..0.999).contains(&progress) {
+        return;
+    }
+
+    let ctx = ui.ctx().clone();
+    let rows: Vec<crate::model::Chat> = app.visible_chats().into_iter().cloned().collect();
+    let screen = ctx.content_rect();
+    let clip = egui::Rect::from_min_max(
+        screen.min,
+        egui::pos2(
+            (screen.left() + chats::compact_width(&ctx) + app.settings.sidebar_width)
+                .min(screen.right()),
+            screen.bottom(),
+        ),
+    );
+    let mut flight_ui = ui.new_child(egui::UiBuilder::new().max_rect(screen));
+    flight_ui.set_clip_rect(clip);
+
+    for chat in rows {
+        let Some((full, compact, full_viewport, compact_viewport)) = ctx.data(|data| {
+            Some((
+                data.get_temp::<egui::Rect>(chats::chat_row_id(&chat.id))?,
+                data.get_temp::<egui::Rect>(chats::compact_chat_id(&chat.id))?,
+                data.get_temp::<egui::Rect>(chats::full_list_viewport_id())?,
+                data.get_temp::<egui::Rect>(chats::compact_list_viewport_id())?,
+            ))
+        }) else {
+            continue;
+        };
+        if !full.intersects(full_viewport) || !compact.intersects(compact_viewport) {
+            continue;
+        }
+
+        let start = egui::pos2(full.left() + 38.0, full.center().y);
+        let end = compact.center();
+        let center = start.lerp(end, progress);
+        let size = egui::lerp(48.0..=36.0, progress);
+        let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+        let title = app.chat_title(&chat);
+        let picture = app.avatar(&chat.id);
+        crate::ui::widgets::paint_avatar(
+            &flight_ui,
+            &app.palette,
+            rect,
+            &title,
+            &chat.id,
+            picture.as_deref(),
+        );
+    }
+}
 
 /// What a narrow window shows: the chat list, or what was opened from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

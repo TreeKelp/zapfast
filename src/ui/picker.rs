@@ -65,13 +65,7 @@ pub fn release_gif_animations(app: &App, ctx: &egui::Context) {
     }
 }
 
-pub fn show_docked(
-        app: &mut App,
-        ui: &mut egui::Ui,
-        width: f32,
-        tab: PickerTab,
-    ) {
-
+pub fn show_docked(app: &mut App, ui: &mut egui::Ui, width: f32, tab: PickerTab) {
     let palette = app.palette;
     let locale = app.locale;
 
@@ -97,14 +91,11 @@ pub fn show_docked(
             ui.horizontal(|ui| {
                 ui.label(title.as_ref());
 
-                ui.with_layout(
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        if ui.button("×").clicked() {
-                            app.actions.push(Action::ClosePicker);
-                        }
-                    },
-                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("×").clicked() {
+                        app.actions.push(Action::ClosePicker);
+                    }
+                });
             });
 
             ui.separator();
@@ -121,13 +112,11 @@ pub fn show_docked(
                 },
             );
 
-            ui.with_layout(
-                Layout::bottom_up(Align::Min),
-                |ui| tabs(app, ui, &palette, tab),
-            );
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                tabs(app, ui, &palette, tab)
+            });
         });
 }
-
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if app.picker == Some(PickerTab::Emoji) && app.reaction_target.is_none() {
@@ -141,7 +130,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         reaction_picker(app, ctx);
         return;
     }
-        // All picker tabs use the docked panel on desktop.
+    // All picker tabs use the docked panel on desktop.
     if app.picker.is_some() && !super::narrow(ctx) {
         return;
     }
